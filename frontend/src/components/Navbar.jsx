@@ -1,7 +1,12 @@
-
 import { Bell, Search } from "lucide-react";
+import { useAuth } from "../context/AuthContext";
 
 export default function Navbar() {
+  const { user } = useAuth();
+  const displayName = user?.name || "User";
+  const displayRole = user?.role || "Member";
+  const initial = displayName.charAt(0).toUpperCase();
+
   return (
     <header className="navbar">
       <div>
@@ -20,10 +25,10 @@ export default function Navbar() {
         </button>
 
         <div className="profile">
-          <div className="avatar">A</div>
+          <div className="avatar">{initial}</div>
           <div>
-            <strong>Admin</strong>
-            <span>Administrator</span>
+            <strong>{displayName}</strong>
+            <span>{displayRole}</span>
           </div>
         </div>
       </div>

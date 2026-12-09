@@ -1,20 +1,29 @@
 
-from flask import Flask, jsonify, request
+from flask import Flask, g, jsonify, request
 from flask_cors import CORS
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from routes.assignments import assignments_bp
+from routes.auth import auth_bp
 from database import db, init_db
 from routes.learning_progress import learning_progress_bp
 from routes.course_content import course_content_bp
+from utils.auth import require_auth
 
 app = Flask(__name__)
 CORS(app)
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB upload limit
 
 init_db(app)
+app.register_blueprint(auth_bp)
 app.register_blueprint(course_content_bp)
 app.register_blueprint(learning_progress_bp)
 app.register_blueprint(assignments_bp)
+
+
+@app.errorhandler(413)
+def handle_file_too_large(_err):
+    return jsonify({"error": "Uploaded file exceeds the 16 MB size limit."}), 413
 
 
 # HOME
@@ -72,6 +81,7 @@ def get_student(student_id):
 
 # ADD STUDENT
 @app.route("/api/students", methods=["POST"])
+@require_auth(["ADMIN"])
 def add_student():
     data = request.get_json(silent=True) or {}
 
@@ -113,6 +123,7 @@ def add_student():
 
 # UPDATE STUDENT
 @app.route("/api/students/<int:student_id>", methods=["PUT"])
+@require_auth(["ADMIN"])
 def update_student(student_id):
     data = request.get_json(silent=True) or {}
 
@@ -161,6 +172,7 @@ def update_student(student_id):
 
 # DELETE STUDENT
 @app.route("/api/students/<int:student_id>", methods=["DELETE"])
+@require_auth(["ADMIN"])
 def delete_student(student_id):
     try:
         result = db.session.execute(
@@ -216,6 +228,7 @@ def get_course(course_id):
 
 # ADD COURSE
 @app.route("/api/courses", methods=["POST"])
+@require_auth(["ADMIN"])
 def add_course():
     data = request.get_json(silent=True) or {}
 
@@ -251,6 +264,7 @@ def add_course():
 
 # UPDATE COURSE
 @app.route("/api/courses/<int:course_id>", methods=["PUT"])
+@require_auth(["ADMIN"])
 def update_course(course_id):
     data = request.get_json(silent=True) or {}
 
@@ -291,6 +305,7 @@ def update_course(course_id):
 
 # DELETE COURSE
 @app.route("/api/courses/<int:course_id>", methods=["DELETE"])
+@require_auth(["ADMIN"])
 def delete_course(course_id):
     try:
         result = db.session.execute(
@@ -338,8 +353,37 @@ def get_enrollments():
     ])
 
 
+# GET ENROLLMENTS FOR A STUDENT
+@app.route("/api/students/<int:student_id>/enrollments", methods=["GET"])
+@require_auth(["STUDENT", "FACULTY", "ADMIN"])
+def get_student_enrollments(student_id):
+    if (
+        g.current_user.get("role") == "STUDENT"
+        and g.current_user.get("student_id") != student_id
+    ):
+        return jsonify({"error": "Access denied."}), 403
+
+    result = db.session.execute(text("""
+        SELECT
+            e.student_id,
+            e.course_id,
+            c.title AS course_title,
+            c.instructor_name,
+            c.duration_weeks,
+            e.enroll_date,
+            e.status
+        FROM Enrollment e
+        JOIN Course c ON e.course_id = c.course_id
+        WHERE e.student_id = :student_id
+        ORDER BY e.course_id
+    """), {"student_id": student_id})
+
+    return jsonify([dict(row._mapping) for row in result])
+
+
 # ADD ENROLLMENT
 @app.route("/api/enrollments", methods=["POST"])
+@require_auth(["ADMIN", "STUDENT"])
 def add_enrollment():
     data = request.get_json(silent=True) or {}
 
@@ -347,6 +391,12 @@ def add_enrollment():
     course_id = data.get("course_id")
     enroll_date = data.get("enroll_date")
     status = data.get("status", "Active")
+
+    if g.current_user.get("role") == "STUDENT":
+        student_id = g.current_user.get("student_id")
+        if not enroll_date:
+            from datetime import date
+            enroll_date = date.today().isoformat()
 
     if not all([student_id, course_id, enroll_date, status]):
         return jsonify({"error": "All enrollment fields are required"}), 400
@@ -379,6 +429,7 @@ def add_enrollment():
 # DELETE ENROLLMENT
 @app.route("/api/enrollments/<int:student_id>/<int:course_id>",
            methods=["DELETE"])
+@require_auth(["ADMIN"])
 def delete_enrollment(student_id, course_id):
     try:
         result = db.session.execute(text("""
@@ -433,6 +484,7 @@ def get_results():
 
 # ADD RESULT
 @app.route("/api/results", methods=["POST"])
+@require_auth(["ADMIN", "FACULTY"])
 def add_result():
     data = request.get_json(silent=True) or {}
 
@@ -474,6 +526,7 @@ def add_result():
 
 # UPDATE RESULT
 @app.route("/api/results/<int:result_id>", methods=["PUT"])
+@require_auth(["ADMIN", "FACULTY"])
 def update_result(result_id):
     data = request.get_json(silent=True) or {}
     marks = data.get("marks")
@@ -510,6 +563,7 @@ def update_result(result_id):
 
 # DELETE RESULT
 @app.route("/api/results/<int:result_id>", methods=["DELETE"])
+@require_auth(["ADMIN", "FACULTY"])
 def delete_result(result_id):
     result = db.session.execute(text("""
         DELETE FROM ExamResult WHERE result_id = :id

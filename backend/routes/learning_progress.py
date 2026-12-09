@@ -1,8 +1,9 @@
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 from sqlalchemy import text
 
 from database import db
+from utils.auth import require_auth
 
 learning_progress_bp = Blueprint(
     "learning_progress",
@@ -14,7 +15,13 @@ learning_progress_bp = Blueprint(
     "/api/students/<int:student_id>/progress/<int:course_id>",
     methods=["GET"]
 )
+@require_auth(["STUDENT", "FACULTY", "ADMIN"])
 def get_learning_progress(student_id, course_id):
+    if (
+        g.current_user.get("role") == "STUDENT"
+        and g.current_user.get("student_id") != student_id
+    ):
+        return jsonify({"error": "Access denied."}), 403
 
     # Step 1: Check whether the student exists
     student = db.session.execute(
@@ -126,7 +133,13 @@ def get_learning_progress(student_id, course_id):
     "/api/students/<int:student_id>/lessons/<int:lesson_id>/progress",
     methods=["PUT"]
 )
+@require_auth(["STUDENT", "FACULTY", "ADMIN"])
 def update_lesson_progress(student_id, lesson_id):
+    if (
+        g.current_user.get("role") == "STUDENT"
+        and g.current_user.get("student_id") != student_id
+    ):
+        return jsonify({"error": "Access denied."}), 403
 
     data = request.get_json(silent=True) or {}
     status = data.get("status")
